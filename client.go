@@ -44,15 +44,17 @@ func post[T any](ctx context.Context, t *Telegram, token, method string, build f
 	if token == "" {
 		return zero, permanent(errors.New("telegram: TELEGRAM_BOT_TOKEN is not set"))
 	}
-	if !validToken(token) {
-		return zero, permanent(errors.New("telegram: the message's Token doesn't look like a bot token"))
-	}
 
 	ctx = context.WithValue(ctx, tokenKey{}, token)
 	endpoint := t.cfg.BaseURL + "/bot/" + method
 
 	for attempt := 1; ; attempt++ {
 		res, err := build(httpclient.Transport(t.transport)).Post(ctx, endpoint)
+		// An application whose HTTP client ensures success gets the Bot
+		// API's answer as a StatusError. Read it the same way.
+		if status, ok := errors.AsType[*httpclient.StatusError](err); ok && status.Response != nil {
+			res, err = status.Response, nil
+		}
 		if err != nil {
 			return zero, err
 		}
@@ -156,20 +158,56 @@ func permanent(err error) error {
 }
 
 // tokenTransport puts the bot token into the path of a copy of each request,
-// so the URL that the HTTP client logs and traces never holds it.
+// so the URL that the HTTP client logs and traces never holds it. The
+// response points back at the request without the token, since the HTTP
+// client reports its URL in errors and hands it to AfterResponse hooks.
 type tokenTransport struct {
 	next http.RoundTripper
 }
 
 func (t tokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	token, _ := req.Context().Value(tokenKey{}).(string)
-	if token == "" || !strings.Contains(req.URL.Path, "/bot/") {
+	if token == "" {
 		return t.next.RoundTrip(req)
 	}
 
+	out := req
+	if strings.Contains(req.URL.Path, "/bot/") {
+		out = req.Clone(req.Context())
+		out.URL.Path = strings.Replace(out.URL.Path, "/bot/", "/bot"+token+"/", 1)
+		out.URL.RawPath = ""
+	}
+
+	res, err := t.next.RoundTrip(out)
+	if res != nil {
+		res.Request = withoutToken(req, token)
+	}
+	if err != nil {
+		return res, redactedError{err, token}
+	}
+
+	return res, nil
+}
+
+// withoutToken returns req, or a copy of it without the token when a
+// redirect put the token into its path.
+func withoutToken(req *http.Request, token string) *http.Request {
+	if !strings.Contains(req.URL.Path, token) {
+		return req
+	}
 	out := req.Clone(req.Context())
-	out.URL.Path = strings.Replace(out.URL.Path, "/bot/", "/bot"+token+"/", 1)
+	out.URL.Path = strings.ReplaceAll(out.URL.Path, "/bot"+token+"/", "/bot/")
+	out.URL.Path = strings.ReplaceAll(out.URL.Path, token, "")
 	out.URL.RawPath = ""
 
-	return t.next.RoundTrip(out)
+	return out
 }
+
+// redactedError is a transport error whose text leaves the token out.
+type redactedError struct {
+	err   error
+	token string
+}
+
+func (e redactedError) Error() string { return strings.ReplaceAll(e.err.Error(), e.token, "<token>") }
+func (e redactedError) Unwrap() error { return e.err }

@@ -47,9 +47,15 @@ func Send(ctx context.Context, chatID string, m Message) ([]SentMessage, error) 
 	}
 
 	t := from(ctx)
-	token := m.Token
-	if token == "" {
-		token = t.cfg.Token
+	token := t.cfg.Token
+	if m.Bot != "" {
+		var ok bool
+		if token, ok = t.cfg.Bots[m.Bot]; !ok {
+			return nil, permanent(fmt.Errorf("telegram: there is no bot named %q in Config.Bots", m.Bot))
+		}
+	}
+	if m.To != "" {
+		chatID = m.To
 	}
 
 	kind, _ := m.kind()
@@ -70,6 +76,8 @@ func Send(ctx context.Context, chatID string, m Message) ([]SentMessage, error) 
 	case "sendFile":
 		return one(fileMethod(m.File.fileType()), m.fileRequest(params))
 	case "sendMediaGroup":
+		maps.Copy(params, m.Extra)
+
 		return post[[]SentMessage](ctx, t, token, "sendMediaGroup", mediaGroupRequest(m.MediaGroup, params))
 	case "sendLocation":
 		addJSON(params, m.Location)

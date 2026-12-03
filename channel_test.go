@@ -268,7 +268,7 @@ func TestAMediaGroupUploadsItsLocalFiles(t *testing.T) {
 	messages, err := telegram.Send(client.Context(), "42", telegram.Message{MediaGroup: []telegram.Media{
 		{File: telegram.File{Type: telegram.Photo, URL: "https://example.com/a.jpg"}, Caption: "Before"},
 		{File: telegram.File{Type: telegram.Photo, Contents: []byte("jpeg"), Filename: "after.jpg"}},
-	}})
+	}, Extra: map[string]any{"message_effect_id": "5104841245755180586"}})
 	if err != nil || len(messages) != 2 {
 		t.Fatalf("sent %v, %v", messages, err)
 	}
@@ -276,23 +276,33 @@ func TestAMediaGroupUploadsItsLocalFiles(t *testing.T) {
 	bot.AssertSent(func(req *httpclienttest.Request) bool {
 		media := req.Data()["media"].(string)
 		return method(req) == "sendMediaGroup" && req.HasFile("file2", "after.jpg") &&
-			strings.Contains(media, `"media":"attach://file2"`) && strings.Contains(media, `"caption":"Before"`)
+			strings.Contains(media, `"media":"attach://file2"`) && strings.Contains(media, `"caption":"Before"`) &&
+			req.Data()["message_effect_id"] == "5104841245755180586"
 	})
 }
 
-func TestAnotherBotsToken(t *testing.T) {
+func TestAnUnknownBotFailsPermanently(t *testing.T) {
 	client := newApp(t)
 	bot := fakeBot(client)
 
-	if _, err := telegram.Send(client.Context(), "42", telegram.Message{Text: "Hi", Token: "not a token"}); err == nil {
-		t.Error("a malformed token is accepted")
+	_, err := telegram.Send(client.Context(), "42", telegram.Message{Text: "Hi", Bot: "news"})
+
+	var permanent interface{ Permanent() bool }
+	if err == nil || !strings.Contains(err.Error(), `"news"`) || !errors.As(err, &permanent) || !permanent.Permanent() {
+		t.Errorf("the error is %v", err)
 	}
-	if _, err := telegram.Send(client.Context(), "42", telegram.Message{Text: "Hi", Token: "987654321:other_bot"}); err != nil {
-		t.Error(err)
+	bot.AssertNothingSent()
+}
+
+func TestToReplacesTheChat(t *testing.T) {
+	client := newApp(t)
+	bot := fakeBot(client)
+
+	if err := notification.Send(client.Context(), Note{telegram.Message{Text: "Hi", To: "@acme_news"}}, &User{ChatID: "42"}); err != nil {
+		t.Fatal(err)
 	}
-	if len(bot.Sent()) != 1 {
-		t.Errorf("%d requests", len(bot.Sent()))
-	}
+
+	bot.AssertSent(func(req *httpclienttest.Request) bool { return req.Data()["chat_id"] == "@acme_news" })
 }
 
 func TestWithoutATokenNothingIsSent(t *testing.T) {
@@ -328,7 +338,8 @@ func TestUpdatesFindTheChatOfAUser(t *testing.T) {
 		t.Errorf("the updates are %+v", updates)
 	}
 	bot.AssertSent(func(req *httpclienttest.Request) bool {
-		return method(req) == "getUpdates" && req.Data()["limit"] == float64(10)
+		_, narrowed := req.Data()["allowed_updates"]
+		return method(req) == "getUpdates" && req.Data()["limit"] == float64(10) && !narrowed
 	})
 }
 

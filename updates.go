@@ -45,8 +45,11 @@ type User struct {
 // offset. Use it to find the chat ID of a user who wrote to the bot, as in
 // a /start link. Passing the last UpdateID plus one as offset confirms the
 // earlier updates. It fails while the bot has a webhook.
+//
+// It leaves out allowed_updates, which Telegram would keep for the bot's
+// later requests, so updates that aren't messages come with a nil Message.
 func Updates(ctx context.Context, offset int64, limit int) ([]Update, error) {
-	params := map[string]any{"allowed_updates": []string{"message"}}
+	params := map[string]any{}
 	if offset != 0 {
 		params["offset"] = offset
 	}

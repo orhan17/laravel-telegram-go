@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -32,6 +33,64 @@ func TestTokenTransportAddsTheTokenToACopy(t *testing.T) {
 	}
 	if req.URL.String() != "https://api.telegram.org/bot/sendMessage" {
 		t.Errorf("the original request changed to %s", req.URL)
+	}
+}
+
+// A response, and the error of a failed request, never point at the URL
+// with the token, even after a redirect put the token into the path.
+func TestTokenTransportHidesTheTokenFromTheClient(t *testing.T) {
+	ctx := context.WithValue(context.Background(), tokenKey{}, "123:abc")
+	for _, url := range []string{
+		"https://api.telegram.org/bot/sendMessage",
+		"https://api.telegram.org/bot123:abc/sendMessage",
+		"https://mirror.example/x/123:abc/sendMessage",
+	} {
+		req, _ := http.NewRequestWithContext(ctx, "POST", url, nil)
+		res, err := (tokenTransport{next: &recorder{}}).RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.Request.URL.String(); strings.Contains(got, "123:abc") || !strings.HasSuffix(got, "/sendMessage") {
+			t.Errorf("%s: the response points at %s", url, got)
+		}
+		if req.URL.String() != url {
+			t.Errorf("the original request changed to %s", req.URL)
+		}
+	}
+
+	failure := errors.New("dial tcp: lookup api.telegram.org/bot123:abc/sendMessage: no such host")
+	req, _ := http.NewRequestWithContext(ctx, "POST", "https://api.telegram.org/bot/sendMessage", nil)
+	_, err := (tokenTransport{next: failing{failure}}).RoundTrip(req)
+	if err == nil || strings.Contains(err.Error(), "123:abc") || !errors.Is(err, failure) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+type failing struct{ err error }
+
+func (f failing) RoundTrip(*http.Request) (*http.Response, error) { return nil, f.err }
+
+func TestARequestWithoutATokenPassesThrough(t *testing.T) {
+	next := &recorder{}
+	req, _ := http.NewRequest("POST", "https://api.telegram.org/bot/getMe", nil)
+	res, err := (tokenTransport{next: next}).RoundTrip(req)
+	if err != nil || next.url != "https://api.telegram.org/bot/getMe" || res.Request != req {
+		t.Errorf("sent to %s, %v", next.url, err)
+	}
+}
+
+// A program may wrap http.DefaultTransport, such as for tracing.
+func TestDefaultTransportKeepsAWrappedTransport(t *testing.T) {
+	if _, ok := defaultTransport().(*http.Transport); !ok {
+		t.Errorf("the default transport is %T", defaultTransport())
+	}
+
+	wrapped := &recorder{}
+	saved := http.DefaultTransport
+	http.DefaultTransport = wrapped
+	defer func() { http.DefaultTransport = saved }()
+	if defaultTransport() != wrapped {
+		t.Errorf("the default transport is %T", defaultTransport())
 	}
 }
 
@@ -120,7 +179,8 @@ func TestValidate(t *testing.T) {
 		{"two actions", Message{Text: "Hi", Buttons: []Button{{Text: "Go", URL: "https://example.com", CallbackData: "go"}}}, "exactly one"},
 		{"callback data", Message{Text: "Hi", Buttons: []Button{{Text: "Go", CallbackData: strings.Repeat("a", 65)}}}, "64"},
 		{"buttons and keyboard", Message{Text: "Hi", Buttons: []Button{{Text: "Go", URL: "https://example.com"}}, Keyboard: []KeyboardButton{{Text: "Yes"}}}, "not both"},
-		{"token", Message{Text: "Hi", Token: "secret"}, "Token"},
+		{"chunked markup", Message{Text: "*Hi*", ParseMode: MarkdownV2, Chunk: true}, "ParseMode"},
+		{"long markup", Message{Text: strings.Repeat("<b>a</b>", 600), ParseMode: HTML}, ""},
 	} {
 		err := c.message.Validate()
 		switch {

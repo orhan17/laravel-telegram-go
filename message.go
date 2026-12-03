@@ -69,8 +69,12 @@ type Message struct {
 	MessageThreadID      int64  `json:"message_thread_id,omitzero"`
 	BusinessConnectionID string `json:"business_connection_id,omitzero"`
 
-	// Token sends the message from another bot than TELEGRAM_BOT_TOKEN.
-	Token string `json:"token,omitzero"`
+	// To sends the message to this chat instead of the notifiable's.
+	To string `json:"to,omitzero"`
+	// Bot sends the message from another bot than TELEGRAM_BOT_TOKEN: the
+	// one Config.Bots names so. A queued message stores the name, never the
+	// token.
+	Bot string `json:"bot,omitzero"`
 	// Extra holds Bot API parameters that the fields don't cover, such as
 	// "message_effect_id". They replace parameters of the same name.
 	Extra map[string]any `json:"extra,omitzero"`
@@ -221,9 +225,6 @@ func (m Message) Validate() error {
 	if err := checkParseMode(m.ParseMode); err != nil {
 		return err
 	}
-	if m.Token != "" && !validToken(m.Token) {
-		return errors.New("telegram: the message's Token doesn't look like a bot token")
-	}
 	if err := m.checkMarkup(kind); err != nil {
 		return err
 	}
@@ -233,7 +234,9 @@ func (m Message) Validate() error {
 		switch length := textLength(m.Text); {
 		case strings.TrimSpace(m.Text) == "":
 			return errors.New("telegram: the message has no Text")
-		case length > MaxTextLength && !m.Chunk:
+		case m.Chunk && m.ParseMode != "":
+			return errors.New("telegram: a chunk could cut a formatted entity in two, so Chunk works only without a ParseMode")
+		case length > MaxTextLength && !m.Chunk && m.ParseMode == "":
 			return fmt.Errorf("telegram: the text is %d characters, but a message holds at most %d; set Chunk to send it as several messages", length, MaxTextLength)
 		}
 

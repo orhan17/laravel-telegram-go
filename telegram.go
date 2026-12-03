@@ -7,6 +7,7 @@ package telegram
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -30,6 +31,9 @@ type Config struct {
 	// answers 429 Too Many Requests. It waits once and tries again; a
 	// longer wait fails the send, so a queued notification retries later.
 	MaxRetryAfter time.Duration
+	// Bots are the tokens of other bots, by the names a Message's Bot
+	// field gives.
+	Bots map[string]string
 }
 
 // Telegram is the package. Install it with laravel.Options.Packages.
@@ -63,8 +67,14 @@ func (t *Telegram) Register(app *laravel.Registrar) error {
 		return errors.New("telegram: TELEGRAM_BOT_TOKEN doesn't look like a bot token, which is the bot's ID, a colon and a secret")
 	}
 
+	for name, token := range cfg.Bots {
+		if !validToken(token) {
+			return fmt.Errorf("telegram: the token of the bot %q in Config.Bots doesn't look like a bot token", name)
+		}
+	}
+
 	t.cfg = cfg
-	t.transport = tokenTransport{next: http.DefaultTransport.(*http.Transport).Clone()}
+	t.transport = tokenTransport{next: defaultTransport()}
 
 	app.Services(t)
 	app.NotificationChannels(Channel)
@@ -88,3 +98,13 @@ func from(ctx context.Context) *Telegram {
 }
 
 var _ laravel.Package = (*Telegram)(nil)
+
+// defaultTransport returns a copy of http.DefaultTransport, which a program
+// may have replaced with a RoundTripper of its own.
+func defaultTransport() http.RoundTripper {
+	if transport, ok := http.DefaultTransport.(*http.Transport); ok {
+		return transport.Clone()
+	}
+
+	return http.DefaultTransport
+}

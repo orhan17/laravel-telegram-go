@@ -81,6 +81,8 @@ telegram.Message{
 
 A message holds 4096 characters. Set `Chunk` to send longer text as several messages, split at line breaks or spaces, with the buttons under the last one.
 
+`Chunk` works only on plain text: a split could cut a bold word or a link in two, so a message with a `ParseMode` and `Chunk` fails. Formatted text is checked by Telegram, which counts its characters after removing the markup.
+
 ### Buttons and keyboards
 
 - `Buttons` is an inline keyboard under the message. Each button has a `URL`, `CallbackData` for your bot, or a `WebApp` to open. `Columns` sets how many go in a row (two by default).
@@ -113,7 +115,17 @@ telegram.Message{Dice: "🎯"}
 
 A queued notification reads a `Path` on the queue worker and stores `Contents` in the job, so prefer a URL or a file ID for large files.
 
-Every message also takes `DisableNotification`, `ProtectContent`, `MessageThreadID` (a forum topic), `BusinessConnectionID`, `Token` to send from another bot, and `Extra` for any Bot API parameter the fields don't cover.
+Every message also takes `DisableNotification`, `ProtectContent`, `MessageThreadID` (a forum topic), `BusinessConnectionID`, `To` to send to another chat than the notifiable's, `Bot` to send from another bot, and `Extra` for any Bot API parameter the fields don't cover.
+
+`Bot` is a name from `Config.Bots`, never a token, so a queued message doesn't write a token into your queue:
+
+```go
+telegram.New(func(cfg *telegram.Config) {
+	cfg.Bots = map[string]string{"news": os.Getenv("TELEGRAM_NEWS_BOT_TOKEN")}
+})
+
+telegram.Message{Text: "Hi", Bot: "news"}
+```
 
 A message is checked when the notification is built, against Telegram's limits (text and caption length, poll options, media group types and so on), so a message Telegram would refuse fails in the code that sends it, not on the queue worker.
 
@@ -129,6 +141,8 @@ for _, update := range updates {
 	}
 }
 ```
+
+`Updates` doesn't send `allowed_updates`, since Telegram would keep that choice for the bot's later requests too, so the updates also hold the ones without a `Message`.
 
 ## Any other Bot API method
 
@@ -150,7 +164,9 @@ A retry of a chunked message or a media group sends again the parts that went th
 
 ### The token stays out of logs
 
-The Bot API takes the token in the URL path, and Laravel's HTTP client logs URLs at the `debug` level, adds them to traces, and names them in errors. So the package sends each request to `/bot/{method}` and adds the token only on its way out to Telegram. Your logs and traces show `https://api.telegram.org/bot/sendMessage`.
+The Bot API takes the token in the URL path, and Laravel's HTTP client logs URLs at the `debug` level, adds them to traces, and names them in errors. So the package sends each request to `/bot/{method}` and adds the token only on its way out to Telegram. Your logs and traces show `https://api.telegram.org/bot/sendMessage`, and so do the errors and the `AfterResponse` hooks of your application's `HTTP` options.
+
+When those options make the client fail on unsuccessful answers, with `EnsureSuccessful` or `Retry`, the package still returns a `*telegram.Error`.
 
 ## Testing
 
@@ -183,7 +199,12 @@ To test the Bot API requests themselves, fake them with `httpclienttest.New(clie
 
 - **Parse mode:** no parse mode by default; the Laravel package uses legacy Markdown.
 - **Not ported yet:** rich messages and drafts, Blade views for text, `sendWhen`, `onError` callbacks and the `NotificationFailed` event. Use Go code in `Messages` and the returned `*telegram.Error` instead.
+- **Another bot:** a message names a bot from `Config.Bots` instead of carrying its token, as `->token()` does, so queued jobs hold no tokens.
 - **Transport:** requests use their own connection pool built from Go's default transport, which honors `HTTPS_PROXY`, rather than a transport set in your application's `HTTP` options.
+
+## Contributing
+
+Pull requests are welcome. If you use the package and miss something from the Laravel package, such as one of the features under "Not ported yet", or find a bug, open an issue or send a pull request. Please add a test for the change and run `go test -race ./...` before sending it.
 
 ## License
 

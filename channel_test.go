@@ -1,6 +1,7 @@
 package telegram_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -93,7 +94,7 @@ func TestAnOnDemandNotificationGoesToAChannel(t *testing.T) {
 
 type Announcement struct{}
 
-func (Announcement) Messages(notification.Routes) (notification.Messages, error) {
+func (Announcement) Messages(context.Context, notification.Routes) (notification.Messages, error) {
 	return notification.Messages{Channels: []any{telegram.Message{Text: "We shipped v2"}}}, nil
 }
 

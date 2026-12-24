@@ -1,6 +1,7 @@
 package telegram_test
 
 import (
+	"context"
 	"testing"
 
 	laravel "go.laravel.com"
@@ -28,7 +29,7 @@ type Note struct {
 	Message telegram.Message
 }
 
-func (n Note) Messages(*User) (notification.Messages, error) {
+func (n Note) Messages(context.Context, *User) (notification.Messages, error) {
 	return notification.Messages{Channels: []any{n.Message}}, nil
 }
 
